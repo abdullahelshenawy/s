@@ -150,7 +150,11 @@ body {
 
 .date-label { margin: 0 0 16px; font-size: 16px; line-height: 1.6; color: #8d7678; animation: fadeUp 620ms cubic-bezier(0.22, 0.61, 0.36, 1) 60ms both; }
 .date-value { margin: 0; font-weight: 700; font-size: 38px; line-height: 1.45; color: var(--ink); animation: fadeUp 760ms cubic-bezier(0.22, 0.61, 0.36, 1) 150ms both; }
-.date-count { margin: 22px 0 0; font-size: 17px; line-height: 1.7; color: #8a5a62; animation: fadeUp 620ms cubic-bezier(0.22, 0.61, 0.36, 1) 420ms both; font-variant-numeric: tabular-nums; }
+.date-count { margin: 26px 0 0; display: flex; justify-content: center; align-items: flex-start; gap: clamp(10px, 3.6vw, 18px); animation: fadeUp 620ms cubic-bezier(0.22, 0.61, 0.36, 1) 320ms both; }
+.unit { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.unit-num { display: block; font-size: clamp(18px, 5.6vw, 23px); font-weight: 700; line-height: 1.15; color: #8a5a62; direction: ltr; unicode-bidi: isolate; text-align: center; font-variant-numeric: tabular-nums; }
+.unit-num .d { display: inline-block; width: 0.58em; text-align: center; }
+.unit-label { font-size: clamp(11px, 3vw, 13px); line-height: 1.3; color: #ab8b8d; white-space: nowrap; }
 
 /* Words */
 
@@ -266,7 +270,8 @@ body {
     .question { font-size: 46px; }
     .stage { padding: 32px 40px 110px; }
     .date-value { font-size: 46px; }
-    .date-count { font-size: 18px; }
+    .unit-num { font-size: 26px; }
+    .unit-label { font-size: 14px; }
     .line { font-size: 21px; line-height: 2; }
     .love-word { font-size: 58px; }
     .photo img { height: 520px; }
@@ -313,30 +318,33 @@ var PHOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAQDAwQDAwQE
 function arabicNumber(value) {
     return String(value).replace(/[0-9]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'[Number(d)]; });
 }
-function daysWord(n) { if (n === 1) return 'يوم'; if (n === 2) return 'يومين'; if (n >= 3 && n <= 10) return 'أيام'; return 'يوم'; }
-function yearsWord(n) { if (n === 1) return 'سنة'; if (n === 2) return 'سنتين'; if (n >= 3 && n <= 10) return 'سنين'; return 'سنة'; }
-
-function elapsedParts(from) {
-    var now = new Date();
-    var today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-    var d = new Date(from);
-    var years = new Date(today).getUTCFullYear() - d.getUTCFullYear();
-    var anniversary = Date.UTC(d.getUTCFullYear() + years, d.getUTCMonth(), d.getUTCDate());
-    if (anniversary > today) {
-        years -= 1;
-        anniversary = Date.UTC(d.getUTCFullYear() + years, d.getUTCMonth(), d.getUTCDate());
-    }
-    var days = Math.round((today - anniversary) / 86400000);
-    var parts = [];
-    if (years > 0) parts.push({ value: years, word: yearsWord(years) });
-    if (days > 0 || years === 0) parts.push({ value: days, word: daysWord(days) });
-    return parts;
+function pad(value, len) {
+    var s = String(value);
+    while (s.length < len) s = '0' + s;
+    return s;
 }
 
-function formatParts(parts, progress) {
-    return parts.map(function (p) {
-        return arabicNumber(Math.round(p.value * progress)) + ' ' + p.word;
-    }).join(' و');
+function digitSpans(value) {
+    return arabicNumber(value).split('').map(function (ch) {
+        return '<span class="d">' + ch + '</span>';
+    }).join('');
+}
+
+function splitElapsed(from, now) {
+    var start = new Date(from);
+    function anniversary(y) {
+        return Date.UTC(start.getUTCFullYear() + y, start.getUTCMonth(), start.getUTCDate(),
+            start.getUTCHours(), start.getUTCMinutes(), start.getUTCSeconds());
+    }
+    var years = new Date(now).getUTCFullYear() - start.getUTCFullYear();
+    while (years > 0 && anniversary(years) > now) years -= 1;
+    var rest = now - anniversary(years);
+    if (rest < 0) rest = 0;
+    var days = Math.floor(rest / 86400000); rest -= days * 86400000;
+    var hours = Math.floor(rest / 3600000); rest -= hours * 3600000;
+    var minutes = Math.floor(rest / 60000); rest -= minutes * 60000;
+    var seconds = Math.floor(rest / 1000);
+    return { years: years, days: days, hours: hours, minutes: minutes, seconds: seconds };
 }
 
 function reduceMotion() {
@@ -349,6 +357,7 @@ var TOGETHER = Date.UTC(2023, 1, 8);
 /* ---- song ---- */
 var song = document.getElementById('song');
 var control = null;
+var countTimer = null;
 
 function startSong() {
     try { song.play(); } catch (e) {}
@@ -377,28 +386,50 @@ function el(tag, cls, text) {
     return node;
 }
 
+var UNITS = [
+    { key: 'years', label: 'سنين', pad: 0, width: 1 },
+    { key: 'days', label: 'أيام', pad: 0, width: 3 },
+    { key: 'hours', label: 'ساعات', pad: 2, width: 2 },
+    { key: 'minutes', label: 'دقايق', pad: 2, width: 2 },
+    { key: 'seconds', label: 'ثواني', pad: 2, width: 2 }
+];
+
 function dateScreen(label, date, since) {
     var wrap = el('div', 'date-screen');
     wrap.appendChild(el('p', 'date-label', label));
     wrap.appendChild(el('p', 'date-value', date));
-    var count = el('p', 'date-count', '');
-    wrap.appendChild(count);
 
-    var parts = elapsedParts(since);
-    if (reduceMotion()) {
-        count.textContent = formatParts(parts, 1);
-    } else {
-        count.textContent = formatParts(parts, 0);
-        var start = performance.now();
-        var duration = 1100;
-        var tick = function (now) {
-            var t = Math.min((now - start) / duration, 1);
-            var eased = 1 - Math.pow(1 - t, 3);
-            count.textContent = formatParts(parts, eased);
-            if (t < 1) requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
+    var count = el('div', 'date-count');
+    var fields = [];
+    UNITS.forEach(function (unit) {
+        var box = el('div', 'unit');
+        var num = el('span', 'unit-num');
+        num.style.minWidth = (unit.width * 0.58) + 'em';
+        box.appendChild(num);
+        box.appendChild(el('span', 'unit-label', unit.label));
+        count.appendChild(box);
+        fields.push({ node: num, key: unit.key, pad: unit.pad });
+    });
+
+    function paint() {
+        var parts = splitElapsed(since, Date.now());
+        fields.forEach(function (field) {
+            var text = field.pad ? pad(parts[field.key], field.pad) : String(parts[field.key]);
+            if (field.node.getAttribute('data-v') === text) return;
+            field.node.setAttribute('data-v', text);
+            field.node.innerHTML = digitSpans(text);
+        });
     }
+
+    paint();
+    clearTimeout(countTimer);
+    clearInterval(countTimer);
+    countTimer = setTimeout(function () {
+        paint();
+        countTimer = setInterval(paint, 1000);
+    }, 1000 - (Date.now() % 1000));
+
+    wrap.appendChild(count);
     return wrap;
 }
 
@@ -467,6 +498,9 @@ builders.forEach(function (_, i) {
 });
 
 function render() {
+    clearTimeout(countTimer);
+    clearInterval(countTimer);
+    countTimer = null;
     screen.innerHTML = '';
     screen.style.animation = 'none';
     void screen.offsetWidth;
